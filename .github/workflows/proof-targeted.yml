@@ -1,0 +1,47 @@
+# Fork-only proof workflow: runs one Go test package at a given ref, repeated.
+name: proof-targeted
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit sha to test"
+        required: true
+      module:
+        description: "Module directory, e.g. samplers/jaegerremote"
+        required: true
+      run:
+        description: "go test -run regex"
+        required: true
+      count:
+        description: "Repetitions"
+        default: "10"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "~1.27.0"
+          check-latest: true
+          cache-dependency-path: "**/go.sum"
+      - name: go test -race (repeated)
+        working-directory: ${{ inputs.module }}
+        env:
+          RUN: ${{ inputs.run }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          set -o pipefail
+          fails=0
+          for i in $(seq 1 "$COUNT"); do
+            echo "::group::repetition $i"
+            if go test -race -count=1 -run "$RUN" -v . ; then echo "REP $i PASS"; else echo "REP $i FAIL"; fails=$((fails+1)); fi
+            echo "::endgroup::"
+          done
+          echo "SUMMARY: $fails of $COUNT repetitions failed"
+          test "$fails" -eq 0
