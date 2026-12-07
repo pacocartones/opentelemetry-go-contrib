@@ -203,10 +203,7 @@ func (detector *ResourceDetector) Detect(ctx context.Context) (*resource.Resourc
 }
 
 func (detector *ResourceDetector) getJSONMetadata(ctx context.Context) ([]byte, bool, error) {
-	// Keep-alive is disabled because the detector makes a single request, and an
-	// idle connection would otherwise stay open (with its read/write goroutines)
-	// until the metadata service closes it.
-	pTransport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
+	pTransport := &http.Transport{Proxy: nil}
 
 	client := http.Client{Transport: pTransport, Timeout: detector.timeout}
 
