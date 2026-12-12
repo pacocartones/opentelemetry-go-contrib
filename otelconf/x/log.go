@@ -207,9 +207,15 @@ func otlpGRPCLogExporter(ctx context.Context, otlpConfig *OTLPGrpcExporter) (sdk
 		// here to support the case where a user may not specify a
 		// scheme. The code does its best effort here by using
 		// otlpConfig.Endpoint as-is in that case
-		if u.Host != "" {
+		switch {
+		case u.Scheme == "http" || u.Scheme == "https":
+			// Unlike WithEndpoint, WithEndpointURL also sets transport
+			// security from the scheme, so it is not taken from an
+			// endpoint or insecure environment variable.
+			opts = append(opts, otlploggrpc.WithEndpointURL(*otlpConfig.Endpoint))
+		case u.Host != "":
 			opts = append(opts, otlploggrpc.WithEndpoint(u.Host))
-		} else {
+		default:
 			opts = append(opts, otlploggrpc.WithEndpoint(*otlpConfig.Endpoint))
 		}
 		if u.Scheme == "http" || (u.Scheme != "https" && otlpConfig.Tls != nil && otlpConfig.Tls.Insecure != nil && *otlpConfig.Tls.Insecure) {
