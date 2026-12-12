@@ -206,9 +206,15 @@ func otlpGRPCSpanExporter(ctx context.Context, otlpConfig *OTLPGrpcExporter) (sd
 		// here to support the case where a user may not specify a
 		// scheme. The code does its best effort here by using
 		// otlpConfig.Endpoint as-is in that case.
-		if u.Host != "" {
+		switch {
+		case u.Scheme == "http":
+			// Unlike WithEndpoint, WithEndpointURL also sets transport
+			// security from the scheme, so it is not taken from an
+			// endpoint or insecure environment variable.
+			opts = append(opts, otlptracegrpc.WithEndpointURL(*otlpConfig.Endpoint))
+		case u.Host != "":
 			opts = append(opts, otlptracegrpc.WithEndpoint(u.Host))
-		} else {
+		default:
 			opts = append(opts, otlptracegrpc.WithEndpoint(*otlpConfig.Endpoint))
 		}
 

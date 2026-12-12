@@ -2092,3 +2092,30 @@ func Test_otlpHTTPMetricExporterEndpointWithOtherScheme(t *testing.T) {
 
 	assert.Equal(t, []string{"/custom/metrics"}, configured.Paths())
 }
+
+func Test_otlpGRPCMetricExporterHTTPSEndpointIgnoresInsecureEnv(t *testing.T) {
+	tests := []struct {
+		key   string
+		value string
+	}{
+		{key: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", value: "http://localhost:4317"},
+		{key: "OTEL_EXPORTER_OTLP_METRICS_INSECURE", value: "true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Setenv(tt.key, tt.value)
+			addr, first := startFirstByteListener(t)
+
+			exporter, err := otlpGRPCMetricExporter(t.Context(), &OTLPGrpcMetricExporter{
+				Endpoint: new("https://" + addr),
+			})
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, exporter.Shutdown(t.Context())) }()
+
+			got := exportUntilFirstByte(t, first, func(ctx context.Context) error {
+				return exporter.Export(ctx, &metricdata.ResourceMetrics{})
+			})
+			assert.Equal(t, tlsRecordTypeHandshake, got, "the exporter must start a TLS handshake with an https endpoint")
+		})
+	}
+}

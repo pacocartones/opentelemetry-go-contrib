@@ -1047,3 +1047,31 @@ func Test_otlpHTTPLogExporterEndpointWithOtherScheme(t *testing.T) {
 
 	assert.Equal(t, []string{"/custom/logs"}, configured.Paths())
 }
+
+func Test_otlpGRPCLogExporterHTTPSEndpointIgnoresInsecureEnv(t *testing.T) {
+	tests := []struct {
+		key   string
+		value string
+	}{
+		{key: "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", value: "http://localhost:4317"},
+		{key: "OTEL_EXPORTER_OTLP_LOGS_INSECURE", value: "true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Setenv(tt.key, tt.value)
+			addr, first := startFirstByteListener(t)
+
+			exporter, err := otlpGRPCLogExporter(t.Context(), &OTLPGrpcExporter{
+				Endpoint: new("https://" + addr),
+			})
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, exporter.Shutdown(t.Context())) }()
+
+			got := exportUntilFirstByte(t, first, func(ctx context.Context) error {
+				logFactory := sdklogtest.RecordFactory{Body: attribute.StringValue("test")}
+				return exporter.Export(ctx, []sdklog.Record{logFactory.NewRecord()})
+			})
+			assert.Equal(t, tlsRecordTypeHandshake, got, "the exporter must start a TLS handshake with an https endpoint")
+		})
+	}
+}
