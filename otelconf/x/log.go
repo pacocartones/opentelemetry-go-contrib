@@ -208,7 +208,7 @@ func otlpGRPCLogExporter(ctx context.Context, otlpConfig *OTLPGrpcExporter) (sdk
 		// scheme. The code does its best effort here by using
 		// otlpConfig.Endpoint as-is in that case
 		switch {
-		case u.Scheme == "http" || u.Scheme == "https":
+		case u.Scheme == "http":
 			// Unlike WithEndpoint, WithEndpointURL also sets transport
 			// security from the scheme, so it is not taken from an
 			// endpoint or insecure environment variable.
