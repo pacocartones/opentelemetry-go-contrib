@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1187,4 +1188,79 @@ func startTLSServer(t *testing.T, h http.Handler) (serverURL, caFile string) {
 	require.NoError(t, os.WriteFile(caFile, certPEM, 0o600))
 
 	return srv.URL, caFile
+}
+
+// tlsRecordTypeHandshake is the first byte a TLS client sends: the record type
+// of its ClientHello. A plaintext gRPC client starts with "PRI * HTTP/2.0".
+const tlsRecordTypeHandshake byte = 0x16
+
+// startFirstByteListener starts a TCP listener that reports the first byte
+// sent on the first connection it accepts. The channel is closed without a
+// value if no byte is read.
+func startFirstByteListener(t *testing.T) (addr string, first <-chan byte) {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "localhost:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	ch := make(chan byte, 1)
+	go func() {
+		defer close(ch)
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		b := make([]byte, 1)
+		if _, readErr := io.ReadFull(conn, b); readErr == nil {
+			ch <- b[0]
+		}
+	}()
+	return ln.Addr().String(), ch
+}
+
+// exportUntilFirstByte runs export until the listener reports the first byte
+// sent by the exporter, then cancels the export and returns that byte.
+func exportUntilFirstByte(t *testing.T, first <-chan byte, export func(context.Context) error) byte {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = export(ctx)
+	}()
+	b, ok := <-first
+	cancel()
+	<-done
+	require.True(t, ok, "the exporter sent nothing")
+	return b
+}
+
+func Test_otlpGRPCSpanExporterHTTPSEndpointIgnoresInsecureEnv(t *testing.T) {
+	tests := []struct {
+		key   string
+		value string
+	}{
+		{key: "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", value: "http://localhost:4317"},
+		{key: "OTEL_EXPORTER_OTLP_TRACES_INSECURE", value: "true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Setenv(tt.key, tt.value)
+			addr, first := startFirstByteListener(t)
+
+			exporter, err := otlpGRPCSpanExporter(t.Context(), &OTLPGrpcExporter{
+				Endpoint: new("https://" + addr),
+			})
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, exporter.Shutdown(t.Context())) }()
+
+			got := exportUntilFirstByte(t, first, func(ctx context.Context) error {
+				return exporter.ExportSpans(ctx, tracetest.SpanStubs{{Name: "span"}}.Snapshots())
+			})
+			assert.Equal(t, tlsRecordTypeHandshake, got, "the exporter must start a TLS handshake with an https endpoint")
+		})
+	}
 }
