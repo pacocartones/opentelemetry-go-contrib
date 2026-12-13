@@ -776,6 +776,51 @@ func TestLoggerProviderOptions(t *testing.T) {
 	assert.NotContains(t, buf.String(), "foo")
 }
 
+type recordingLogProcessor struct {
+	records []sdklog.Record
+}
+
+func (p *recordingLogProcessor) OnEmit(_ context.Context, r *sdklog.Record) error {
+	p.records = append(p.records, r.Clone())
+	return nil
+}
+
+func (*recordingLogProcessor) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+
+func (*recordingLogProcessor) Shutdown(context.Context) error { return nil }
+
+func (*recordingLogProcessor) ForceFlush(context.Context) error { return nil }
+
+func TestLoggerProviderAppliesLimits(t *testing.T) {
+	rec := &recordingLogProcessor{}
+	sdk, err := CreateSDK(
+		WithOpenTelemetryConfiguration(OpenTelemetryConfiguration{
+			LoggerProvider: &LoggerProvider{
+				Limits: &LogRecordLimits{
+					AttributeCountLimit:       new(1),
+					AttributeValueLengthLimit: new(2),
+				},
+			},
+		}),
+		WithLoggerProviderOptions(sdklog.WithProcessor(rec)),
+	)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, sdk.Shutdown(t.Context())) }()
+
+	var r log.Record
+	r.AddAttributes(attribute.String("a", "abc"), attribute.String("b", "abc"))
+	sdk.LoggerProvider().Logger("test").Emit(t.Context(), r)
+
+	require.Len(t, rec.records, 1)
+	var got []attribute.KeyValue
+	rec.records[0].WalkAttributes(func(kv attribute.KeyValue) bool {
+		got = append(got, kv)
+		return true
+	})
+	assert.Equal(t, []attribute.KeyValue{attribute.String("a", "ab")}, got)
+	assert.Equal(t, 1, rec.records[0].DroppedAttributes())
+}
+
 func Test_otlpGRPCLogExporter(t *testing.T) {
 	material := testtls.Write(t)
 	type args struct {
