@@ -173,6 +173,50 @@ func TestTracerProviderOptions(t *testing.T) {
 	assert.NotContains(t, buf.String(), "foo")
 }
 
+func TestTracerProviderAppliesLimits(t *testing.T) {
+	sr := tracetest.NewSpanRecorder()
+	sdk, err := CreateSDK(
+		WithOpenTelemetryConfiguration(OpenTelemetryConfiguration{
+			TracerProvider: &TracerProvider{
+				Limits: &SpanLimits{
+					AttributeCountLimit:       new(1),
+					AttributeValueLengthLimit: new(2),
+					EventCountLimit:           new(1),
+					LinkCountLimit:            new(1),
+					EventAttributeCountLimit:  new(1),
+					LinkAttributeCountLimit:   new(1),
+				},
+			},
+		}),
+		WithTracerProviderOptions(sdktrace.WithSpanProcessor(sr)),
+	)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, sdk.Shutdown(t.Context())) }()
+
+	attrs := []attribute.KeyValue{attribute.String("a", "abc"), attribute.String("b", "abc")}
+	link := trace.Link{
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}}),
+		Attributes:  attrs,
+	}
+	_, span := sdk.TracerProvider().Tracer("test").Start(t.Context(), "span", trace.WithAttributes(attrs...), trace.WithLinks(link, link))
+	span.AddEvent("e", trace.WithAttributes(attrs...))
+	span.AddEvent("e", trace.WithAttributes(attrs...))
+	span.End()
+
+	require.Len(t, sr.Ended(), 1)
+	got := sr.Ended()[0]
+	assert.Equal(t, []attribute.KeyValue{attribute.String("a", "ab")}, got.Attributes())
+	assert.Equal(t, 1, got.DroppedAttributes())
+	require.Len(t, got.Events(), 1)
+	assert.Equal(t, 1, got.DroppedEvents())
+	assert.Len(t, got.Events()[0].Attributes, 1)
+	assert.Equal(t, 1, got.Events()[0].DroppedAttributeCount)
+	require.Len(t, got.Links(), 1)
+	assert.Equal(t, 1, got.DroppedLinks())
+	assert.Len(t, got.Links()[0].Attributes, 1)
+	assert.Equal(t, 1, got.Links()[0].DroppedAttributeCount)
+}
+
 func TestSpanProcessor(t *testing.T) {
 	material := testtls.Write(t)
 	consoleExporter, err := stdouttrace.New(
